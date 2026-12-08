@@ -139,9 +139,15 @@ func renderLine(line string, p *presence.Activity) string {
 			if token == "activity" && p.Project != "" {
 				value += " · " + p.Project
 			}
-		case "group":
-			group := strings.ToValidUTF8(p.Group, "")
-			value = strings.Join(strings.FieldsFunc(group, func(r rune) bool {
+		case "group", "tab", "pane":
+			value = p.Group
+			if token == "tab" {
+				value = p.Tab
+			} else if token == "pane" {
+				value = p.Pane
+			}
+			value = strings.ToValidUTF8(value, "")
+			value = strings.Join(strings.FieldsFunc(value, func(r rune) bool {
 				return unicode.IsSpace(r) || unicode.IsControl(r)
 			}), " ")
 		case "project":

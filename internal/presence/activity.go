@@ -6,6 +6,8 @@ type Activity struct {
 	SessionID string `json:"-"`
 	Details   string
 	Group     string
+	Tab       string
+	Pane      string
 	Project   string
 	Custom    bool  // Use only the explicit details, never automatic templates.
 	Card      *Card // Immutable snapshot. Nil uses the default appearance.

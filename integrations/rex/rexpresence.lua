@@ -155,13 +155,17 @@ rex.action{
           { id = "hide", title = "Hide logo" },
         }
       else
-        title = field == "line1" and "What goes on the top line?" or "What goes on the bottom line?"
+        title = field == "line1" and "Choose one layout for the top line" or "Choose one layout for the bottom line"
         items = {
-          { id = "{group}", title = "Rex group name" },
-          { id = "{tool}", title = "Current tool" },
-          { id = "{project}", title = "Project alias", subtitle = "Hidden if no public project alias is set" },
-          { id = "{activity}", title = "Tool and project" },
-          { id = "edit", title = "Custom text or template…" },
+          { id = "{group}", title = "Group only", subtitle = "The Rex group containing your tabs" },
+          { id = "{tab}", title = "Tab only", subtitle = "The selected tab; its name may be sensitive" },
+          { id = "{pane}", title = "Pane only", subtitle = "The focused split inside the tab; its name may be sensitive" },
+          { id = "{group} · {tab}", title = "Group + tab", subtitle = "Show both names on this line" },
+          { id = "{group} · {tab} · {pane}", title = "Group + tab + pane", subtitle = "Tab and pane names may be sensitive" },
+          { id = "{tool}", title = "Current tool only" },
+          { id = "{project}", title = "Project alias only", subtitle = "Hidden if no public project alias is set" },
+          { id = "{activity}", title = "Tool + project alias" },
+          { id = "edit", title = "Write a custom layout…", subtitle = "Combine {group}, {tab}, {pane}, {tool} and {project}" },
           { id = "hide", title = "Hide this line" },
         }
       end

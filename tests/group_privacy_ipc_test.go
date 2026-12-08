@@ -32,10 +32,14 @@ func TestGroupPrivacyClearsDiscordActivity(t *testing.T) {
 		<-finished
 	}()
 	const group = "session:01a10d99-0c06-7795-bf67-798ce4c36a33"
-	raw <- &presence.Activity{SessionID: group, Group: "Demo", Details: "Editing", Started: 1234}
+	raw <- &presence.Activity{SessionID: group, Group: "Demo", Tab: "Editor", Pane: "Shell", Details: "Editing", Started: 1234}
 	first := ipcAccept(t, listener)
 	ipcReady(t, first)
 	ipcActivity(t, first, "Editing", 1234, "Group: Demo")
+	if err := presence.SetCardField("line2", "{group} · {tab} · {pane}"); err != nil {
+		t.Fatal(err)
+	}
+	ipcActivity(t, first, "Editing", 1234, "Demo · Editor · Shell")
 
 	if err := presence.SetGroupPrivate(group, true); err != nil {
 		t.Fatal(err)
@@ -46,5 +50,5 @@ func TestGroupPrivacyClearsDiscordActivity(t *testing.T) {
 	}
 	second := ipcAccept(t, listener)
 	ipcReady(t, second)
-	ipcActivity(t, second, "Editing", 1234, "Group: Demo")
+	ipcActivity(t, second, "Editing", 1234, "Demo · Editor · Shell")
 }

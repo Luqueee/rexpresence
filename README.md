@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Luqueee/rexpresence/actions/workflows/ci.yml/badge.svg)](https://github.com/Luqueee/rexpresence/actions/workflows/ci.yml)
 
-Show your active [Rex](https://www.superlogical.com/rex) tool and group on your Discord profile. For example, friends see **Shell · Group: Demo Project**. They don't see your terminal title, paths, or command arguments.
+Show your active [Rex](https://www.superlogical.com/rex) tool and group on your Discord profile. For example, friends see **Shell · Group: Demo Project**. Tab and pane names are hidden by default; paths and command arguments are not shared automatically.
 
 ## Demo
 
@@ -42,7 +42,7 @@ rexpresence -d
 
 Running `rexpresence -d` starts the watcher in the background and returns to your prompt. Run it again at any time: it reports if the watcher is already running. Running `rexpresence` with no arguments lists the commands. Use `rexpresence status` to check the watcher. To run it in the foreground instead (to see errors), use `rexpresence run`; stop it with `Ctrl+C`.
 
-On macOS, rexpresence finds the CLI inside Rex.app and follows the group you select. On Linux and Windows, put `rex` on your `PATH`. You don't need to create a Discord application.
+On macOS, rexpresence finds the CLI inside Rex.app and follows the local or remote group you select. Remote hosts must be configured in Rex and reachable by its CLI. On Linux and Windows, put `rex` on your `PATH`. You don't need to create a Discord application.
 
 **3. Add the Rex menu (optional).** Run `rexpresence setup` in another terminal and type `yes` to confirm. Open Rex's command palette in your local Mac session and search for `Discord`.
 
@@ -79,7 +79,7 @@ rexpresence stop         # stop the background watcher
 
 **Sharing modes.** Use `rexpresence mode custom "Reviewing a pull request"` for public text, `rexpresence mode paused` for an indefinite pause, or `rexpresence mode auto` to show the tool and group again. `rexpresence pause` defaults to 15 minutes; `rexpresence mode remaining` reports the time left.
 
-**Card fields.** Use `rexpresence card get FIELD`, `card set FIELD VALUE`, or `card reset FIELD` with `line1`, `line2`, `logo`, or `timer`. Text templates support `{tool}`, `{group}`, `{project}`, and `{activity}`. For example, `rexpresence card preview line2 'In {group}'` previews a change without publishing it. A preview needs a running watcher.
+**Card fields.** Use `rexpresence card get FIELD`, `card set FIELD VALUE`, or `card reset FIELD` with `line1`, `line2`, `logo`, or `timer`. Text templates support `{tool}`, `{group}`, `{tab}`, `{pane}`, `{project}`, and `{activity}`. For example, `rexpresence card preview line2 '{group} · {tab} · {pane}'` previews a change without publishing it; replace `preview` with `set` to publish it. A preview needs a running watcher. `{tab}` uses the tab's custom name, or the focused pane's reported title if the tab has Rex's automatic name. Tab and pane names may contain paths or sensitive information; they are shared only when included in a template. A line containing a missing value is hidden.
 
 **Logo and app name.** The [Rex icon](https://www.superlogical.com/rex-icon.png) is the default. Use `-logo` with a public HTTPS image URL or a Discord art asset key. Discord controls the app name; use `-client-id` or `DISCORD_CLIENT_ID` to select your own application.
 

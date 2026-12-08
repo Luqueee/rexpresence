@@ -28,7 +28,7 @@ func TestRexWatch(t *testing.T) {
 shift 2
 case "$1 $2" in
   'session inspect') cat "$REX_FIXTURE/snapshot" ;;
-  'block call') shift 2; while [ "$1" != "-b" ]; do shift; done; echo "$2" >> "$REX_FIXTURE/calls"; cat "$REX_FIXTURE/process-$2" ;;
+  'block call') shift 2; while [ "$1" != "-b" ]; do shift; done; block="$2"; shift 2; if [ "$1" = title ]; then cat "$REX_FIXTURE/title-$block"; else echo "$block" >> "$REX_FIXTURE/calls"; cat "$REX_FIXTURE/process-$block"; fi ;;
   'events -s') exec cat "$REX_FIXTURE/events" ;;
   *) exit 1 ;;
 esac
@@ -44,13 +44,15 @@ esac
 			t.Fatal(err)
 		}
 	}
+	tab, pane := "Editor", "Main"
 	snapshot := func(block, clients string) {
-		put("snapshot", fmt.Sprintf(`{"session_id":"s","label":"Resolved session","active_window_id":"w","clients":[%s],"windows":[{"window_id":"w","focused_block_id":%q}]}`, clients, block))
+		put("snapshot", fmt.Sprintf(`{"session_id":"s","label":"Resolved session","active_window_id":"window:12345678","clients":[%s],"windows":[{"window_id":"window:12345678","label":%q,"focused_block_id":%q,"layers":[{"blocks":[{"block_id":%q,"label":%q}]}]}]}`, clients, tab, block, block, pane))
 	}
 	connected := `{"connection_state":"connected","info":{"kind":"app"}}`
 	snapshot("a", connected)
 	put("process-a", `{"foreground":{"name":"nvim","cwd":"/private/secret"}}`)
 	put("process-b", `{"foreground":{"name":"bash","cwd":"/private/secret"}}`)
+	put("title-b", `{"title":"Real tab title"}`)
 	ctx, cancel := context.WithCancel(context.Background())
 	updates := make(chan *presence.Activity, 8)
 	done := make(chan error, 1)
@@ -90,8 +92,8 @@ esac
 			return nil
 		}
 	}
-	if p := get("Neovim"); p.Group != "Resolved session" {
-		t.Fatalf("group = %q", p.Group)
+	if p := get("Neovim"); p.Group != "Resolved session" || p.Tab != "Editor" || p.Pane != "Main" {
+		t.Fatalf("activity = %#v", p)
 	}
 	select {
 	case name := <-reported:
@@ -122,6 +124,39 @@ esac
 	if err != nil || string(calls) != "a\nb\n" {
 		t.Fatalf("background event triggered a query: %q, %v", calls, err)
 	}
+	tab = "Renamed tab"
+	snapshot("b", connected)
+	send("window_label_changed", `{}`)
+	if p := get("Shell"); p.Tab != tab || p.Pane != pane {
+		t.Fatalf("renamed tab = %#v", p)
+	}
+	pane = "Renamed pane"
+	snapshot("b", connected)
+	if p := get("Shell"); p.Pane != pane {
+		t.Fatalf("renamed pane = %#v", p)
+	}
+	tab = "Window 12345678"
+	snapshot("b", connected)
+	send("window_label_changed", `{}`)
+	if p := get("Shell"); p.Tab != "Real tab title" {
+		t.Fatalf("automatic tab = %#v", p)
+	}
+	put("title-b", `{"title":"New title"}`)
+	send("block_event", `{"block_id":"b","creator_name":"com.superlogical.terminal","name":"title_changed"}`)
+	if p := get("Shell"); p.Tab != "New title" {
+		t.Fatalf("changed title = %#v", p)
+	}
+	put("title-b", `{"title":""}`)
+	send("block_event", `{"block_id":"b","creator_name":"com.superlogical.terminal","name":"title_changed"}`)
+	if p := get("Shell"); p.Tab != "" {
+		t.Fatalf("empty title = %#v", p)
+	}
+	tab = "Window unrelated"
+	snapshot("b", connected)
+	send("window_label_changed", `{}`)
+	if p := get("Shell"); p.Tab != tab {
+		t.Fatalf("custom tab = %#v", p)
+	}
 	put("process-b", `{"foreground":{"name":"private command --secret","cwd":"/private/secret"}}`)
 	send("block_event", `{"block_id":"b","creator_name":"com.superlogical.terminal","name":"process_changed"}`)
 	get("Terminal")
@@ -139,7 +174,18 @@ func TestRexWatchFollowsMacFocus(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("REX_FIXTURE", dir)
 	script := `#!/bin/sh
+if [ "$1" = "-S" ]; then
+  [ "$2" = "remote" ] || exit 1
+  shift 2
+  case "$1 $2" in
+    'session inspect') cat "$REX_FIXTURE/remote-$3" ;;
+    'block call') echo '{"foreground":{"name":"bash"}}' ;;
+    *) exit 1 ;;
+  esac
+  exit
+fi
 case "$1 $2" in
+  'hosts --json') echo '{"hosts":[{"host":{"id":"host:abcdef","label":"remote"}}]}' ;;
   'session inspect') [ "$3" != "--json" ] || exit 1; cat "$REX_FIXTURE/$3" ;;
   'block call') echo '{"foreground":{"name":"nvim"}}' ;;
   *) exit 1 ;;
@@ -152,9 +198,13 @@ esac
 	if err := os.MkdirAll(preferences, 0700); err != nil {
 		t.Fatal(err)
 	}
-	focus := func(id string) {
+	focus := func(id string, host ...string) {
 		t.Helper()
-		plist := `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Workspace.lastFocusedSession</key><string>{"sessionID":"` + id + `"}</string></dict></plist>`
+		extra := ""
+		if len(host) > 0 {
+			extra = `,"externalServerID":"` + host[0] + `"`
+		}
+		plist := `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Workspace.lastFocusedSession</key><string>{"sessionID":"` + id + `"` + extra + `}</string></dict></plist>`
 		if err := os.WriteFile(filepath.Join(preferences, "com.superlogical.rex.plist"), []byte(plist), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -228,6 +278,40 @@ esac
 	snapshot("session:b", "renamed", "")
 	get("")
 	snapshot("session:b", "renamed", connected)
+	get("renamed")
+	snapshot("session:c", "remote group", connected)
+	if err := os.Rename(filepath.Join(dir, "session:c"), filepath.Join(dir, "remote-session:c")); err != nil {
+		t.Fatal(err)
+	}
+	focus("session:c", "ABCDEF")
+	get("")
+	select {
+	case p := <-updates:
+		if p == nil || p.Group != "remote group" || p.Details != "Shell" || p.SessionID != "session:c" {
+			t.Fatalf("remote activity = %#v", p)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("missing remote activity")
+	}
+	if err := os.Remove(filepath.Join(dir, "remote-session:c")); err != nil {
+		t.Fatal(err)
+	}
+	get("")
+	snapshot("session:c", "remote group", connected)
+	if err := os.Rename(filepath.Join(dir, "session:c"), filepath.Join(dir, "remote-session:c")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case p := <-updates:
+		if p == nil || p.Group != "remote group" || p.Details != "Shell" {
+			t.Fatalf("reconnected activity = %#v", p)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("missing reconnected activity")
+	}
+	focus("session:c", "unknown")
+	get("")
+	focus("session:b")
 	get("renamed")
 	found := false
 	for len(reported) > 0 {

@@ -22,7 +22,14 @@ type sessionSnapshot struct {
 	ActiveWindow string `json:"active_window_id"`
 	Windows      []struct {
 		ID           string `json:"window_id"`
+		Label        string `json:"label"`
 		FocusedBlock string `json:"focused_block_id"`
+		Layers       []struct {
+			Blocks []struct {
+				ID    string `json:"block_id"`
+				Label string `json:"label"`
+			} `json:"blocks"`
+		} `json:"layers"`
 	} `json:"windows"`
 	Clients []struct {
 		State string `json:"connection_state"`
@@ -32,7 +39,7 @@ type sessionSnapshot struct {
 	} `json:"clients"`
 }
 
-func (s sessionSnapshot) focused() string {
+func (s sessionSnapshot) focused() (block, tab, pane string) {
 	active := false
 	for _, c := range s.Clients {
 		if c.Info.Kind != "cli" && (c.State == "" || c.State == "connected") {
@@ -43,11 +50,22 @@ func (s sessionSnapshot) focused() string {
 	if active {
 		for _, w := range s.Windows {
 			if w.ID == s.ActiveWindow {
-				return w.FocusedBlock
+				tab = w.Label
+				if len(w.ID) >= 8 && tab == "Window "+w.ID[len(w.ID)-8:] {
+					tab = ""
+				}
+				for _, layer := range w.Layers {
+					for _, b := range layer.Blocks {
+						if b.ID == w.FocusedBlock {
+							return w.FocusedBlock, tab, b.Label
+						}
+					}
+				}
+				return w.FocusedBlock, tab, ""
 			}
 		}
 	}
-	return ""
+	return "", "", ""
 }
 
 func label(name string) string {
@@ -89,11 +107,11 @@ func (e event) relevant(session, block string) bool {
 		return false
 	}
 	switch e.Payload.Event.Type {
-	case "active_window_changed":
+	case "active_window_changed", "window_label_changed":
 		return true
 	case "block_event":
 		p := e.Payload.Event.Payload
-		return p.BlockID == block && p.Creator == "com.superlogical.terminal" && (p.Name == "process_changed" || p.Name == "child_exited")
+		return p.BlockID == block && p.Creator == "com.superlogical.terminal" && (p.Name == "process_changed" || p.Name == "child_exited" || p.Name == "title_changed")
 	}
 	return false
 }
@@ -162,22 +180,63 @@ func (c cli) process(ctx context.Context, server, session, block string) string 
 	return label(p.Foreground.Name)
 }
 
-func focusedSession(ctx context.Context) string {
-	home, err := os.UserHomeDir()
+func (c cli) title(ctx context.Context, server, session, block string) string {
+	out, err := c.command(ctx, server, "block", "call", "-s", session, "-b", block, "title").Output()
 	if err != nil {
 		return ""
+	}
+	var result struct {
+		Title string `json:"title"`
+	}
+	if json.Unmarshal(out, &result) != nil {
+		return ""
+	}
+	return result.Title
+}
+
+type focusTarget struct {
+	SessionID string `json:"sessionID"`
+	HostID    string `json:"externalServerID"`
+}
+
+func focusedSession(ctx context.Context) focusTarget {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return focusTarget{}
 	}
 	out, err := exec.CommandContext(ctx, "/usr/libexec/PlistBuddy", "-c", "Print :Workspace.lastFocusedSession", filepath.Join(home, "Library/Preferences/com.superlogical.rex.plist")).Output()
 	if err != nil {
-		return ""
+		return focusTarget{}
 	}
-	var focus struct {
-		SessionID string `json:"sessionID"`
-	}
+	var focus focusTarget
 	if json.Unmarshal(out, &focus) != nil {
-		return ""
+		return focusTarget{}
 	}
-	return focus.SessionID
+	return focus
+}
+
+func (c cli) hostLabel(ctx context.Context, id string) (string, error) {
+	out, err := c.command(ctx, "", "hosts", "--json").Output()
+	if err != nil {
+		return "", err
+	}
+	var hosts struct {
+		Hosts []struct {
+			Host struct {
+				ID    string `json:"id"`
+				Label string `json:"label"`
+			} `json:"host"`
+		} `json:"hosts"`
+	}
+	if err := json.Unmarshal(out, &hosts); err != nil {
+		return "", err
+	}
+	for _, entry := range hosts.Hosts {
+		if strings.EqualFold(strings.TrimPrefix(entry.Host.ID, "host:"), id) && entry.Host.Label != "" {
+			return entry.Host.Label, nil
+		}
+	}
+	return "", errors.New("focused Rex host not found")
 }
 
 // Watch publishes the focused Rex activity until the event stream ends or ctx is canceled.
@@ -229,17 +288,49 @@ func Watch(ctx context.Context, server, session, project string, updates chan<- 
 	var current *presence.Activity
 	queued := true
 	block := ""
+	var lastFocus focusTarget
+	var focusServer string
 	refresh := func() error {
 		id := s.ID
+		selectedServer := server
+		refreshCtx := ctx
 		if followFocus {
-			id = focusedSession(ctx)
+			focus := focusedSession(ctx)
+			if focus != lastFocus {
+				clear := focus.HostID != lastFocus.HostID || focus.HostID != ""
+				lastFocus = focus
+				focusServer = ""
+				if clear && current != nil {
+					current = nil
+					select {
+					case updates <- nil:
+						queued = false
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+			}
+			id = focus.SessionID
+			var cancel context.CancelFunc
+			refreshCtx, cancel = context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if focus.HostID != "" && focusServer == "" {
+				focusServer, _ = c.hostLabel(refreshCtx, focus.HostID)
+			}
+			selectedServer = focusServer
+			if focus.HostID != "" && selectedServer == "" {
+				id = ""
+			}
 		}
 		var snapshot sessionSnapshot
 		var err error
 		if id != "" {
-			snapshot, err = c.inspect(ctx, server, id)
+			snapshot, err = c.inspect(refreshCtx, selectedServer, id)
 		}
 		if followFocus && (id == "" || err != nil || snapshot.ID != id) {
+			if err != nil {
+				focusServer = ""
+			}
 			reportSession("")
 			block = ""
 			if current != nil {
@@ -256,17 +347,30 @@ func Watch(ctx context.Context, server, session, project string, updates chan<- 
 			name = snapshot.ID
 		}
 		reportSession(name)
-		block = snapshot.focused()
+		var tab, pane string
+		block, tab, pane = snapshot.focused()
 		if block != "" {
-			details := c.process(ctx, server, snapshot.ID, block)
+			details := c.process(refreshCtx, selectedServer, snapshot.ID, block)
+			if tab == "" {
+				tab = c.title(refreshCtx, selectedServer, snapshot.ID, block)
+			}
+			if followFocus && focusedSession(ctx) != lastFocus {
+				reportSession("")
+				block = ""
+				if current != nil {
+					current = nil
+					queued = true
+				}
+				return nil
+			}
 			started := time.Now().Unix()
 			if current != nil && current.Details == details {
-				if current.SessionID == snapshot.ID && current.Group == snapshot.Label {
+				if current.SessionID == snapshot.ID && current.Group == snapshot.Label && current.Tab == tab && current.Pane == pane {
 					return nil
 				}
 				started = current.Started
 			}
-			current = &presence.Activity{Details: details, Group: snapshot.Label, SessionID: snapshot.ID, Project: project, Started: started}
+			current = &presence.Activity{Details: details, Group: snapshot.Label, Tab: tab, Pane: pane, SessionID: snapshot.ID, Project: project, Started: started}
 		} else {
 			if current == nil {
 				return nil

@@ -180,7 +180,7 @@ func TestCardChangesReachDiscordWithoutRexEvent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	raw := make(chan *presence.Activity, 1)
-	raw <- &presence.Activity{Details: "Vim", Project: "Docs", Group: "{tool}", Started: 1234}
+	raw <- &presence.Activity{Details: "Vim", Project: "Docs", Group: "{tool}", Tab: " editor\nwindow ", Pane: "main\tpane", Started: 1234}
 	out := make(chan *presence.Activity)
 	done := make(chan error, 2)
 	go func() { done <- presence.ApplyMode(ctx, raw, out, nil, nil) }()
@@ -199,6 +199,10 @@ func TestCardChangesReachDiscordWithoutRexEvent(t *testing.T) {
 		}
 	}
 	check("Vim: Docs", "In {tool}") // Do not expand placeholder-looking group names twice.
+	set("line2", "{group} · {tab} · {pane}")
+	check("Vim: Docs", "{tool} · editor window · main pane")
+	raw <- &presence.Activity{Details: "Vim", Project: "Docs", Group: "{tool}", Tab: "editor", Started: 1234}
+	check("Vim: Docs", "")
 	set("line2", "")
 	check("Vim: Docs", "")
 	set("line1", "")

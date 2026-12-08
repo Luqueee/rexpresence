@@ -56,7 +56,7 @@ func validCardTemplate(s string) bool {
 		}
 		s = s[i:]
 		matched := false
-		for _, token := range [...]string{"{tool}", "{group}", "{project}", "{activity}"} {
+		for _, token := range [...]string{"{tool}", "{group}", "{project}", "{activity}", "{tab}", "{pane}"} {
 			if strings.HasPrefix(s, token) {
 				s = s[len(token):]
 				matched = true
